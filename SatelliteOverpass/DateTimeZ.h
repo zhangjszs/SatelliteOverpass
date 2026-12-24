@@ -9,7 +9,7 @@
 ***********************************************************************************/
 #pragma once
 
-#include <windows.h>
+#include "LegacyTypes.h"
 
 extern class cDateTimeZ g_DateTimeZ;
 

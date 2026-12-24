@@ -10,11 +10,11 @@
 #include <stdio.h>
 #include <math.h>
 
-#include "twobody.h"
-#include "coortran.h"
+#include "TWOBODY.H"
+#include "COORTRAN.H"
 #include "GreenwichSiderealTime.h"
 #include "MATRIX_LEGACY.H"
-#include "constant.h"
+#include "Constant.h"
 
 cTwoBody::cTwoBody()
 {
@@ -894,7 +894,8 @@ BOOL cTwoBody::deltaVEffect( double dxdot, double dydot, char *fileName )
 
 	FILE *file = NULL;
 	
-	fopen_s( &file, fileName, "w" );
+	file = fopen( fileName, "w" );
+	if( !file ) return FALSE;
 
 	fprintf( file, "before\n" );
 	fprintf( file, "a %20.10f\n", m_stSatellite.semi_major );

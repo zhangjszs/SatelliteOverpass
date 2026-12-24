@@ -139,20 +139,12 @@ TEST(CoordinateTest, AzimuthElevation)
 
     // 测站位置 (北京附近)
     GeodeticPosition site(0.7, 2.0, 50.0);
-    auto siteECEF = converter.toCartesian(site);
 
-    // 卫星位置 (直接在测站正上方)
-    CartesianPosition satECEF(
-        siteECEF.x,
-        siteECEF.y,
-        siteECEF.z + 400000.0  // 400km高度
-    );
-
-    // 计算相对位置
-    std::array<double, 3> delta = {
-        satECEF.x - siteECEF.x,
-        satECEF.y - siteECEF.y,
-        satECEF.z - siteECEF.z
+    // ECEF 的 +Z 指向北极。测站正上方沿当地椭球法线。
+    const std::array<double, 3> delta = {
+        400000.0 * std::cos(site.latitude) * std::cos(site.longitude),
+        400000.0 * std::cos(site.latitude) * std::sin(site.longitude),
+        400000.0 * std::sin(site.latitude)
     };
 
     auto spherical = converter.toSpherical(delta, site);
@@ -162,6 +154,10 @@ TEST(CoordinateTest, AzimuthElevation)
     
     // 距离应该约等于高度差
     EXPECT_NEAR(spherical.distance, 400000.0, 1.0);
+
+    const auto polar = converter.toSpherical({0.0, 0.0, 400000.0}, site);
+    EXPECT_NEAR(polar.elevation, site.latitude, 1e-12);
+    EXPECT_NEAR(polar.azimuth, 0.0, 1e-12);
 }
 
 /**
@@ -242,4 +238,35 @@ TEST(CoordinateTest, ExceptionHandling)
     // 测试无效地理坐标
     GeodeticPosition invalidGeo(10.0, 0.0, 0.0); // 纬度超出范围
     EXPECT_THROW(converter.toCartesian(invalidGeo), CoordinateSystemException);
+}
+
+
+TEST(CoordinateTest, PolesWesternLongitudeAndSeaLevel)
+{
+    CoordinateConverter converter;
+    const double b = Earth::SEMI_MAJOR * (1.0 - Earth::FLATTENING);
+    for (double sign : {-1., 1.}) {
+        auto pole = converter.toGeodetic({0, 0, sign * (b + 15)});
+        EXPECT_NEAR(pole.latitude, sign * std::numbers::pi / 2, 1e-12);
+        EXPECT_NEAR(pole.height, 15.0, 1e-6);
+    }
+    for (double lat : {-1.5707963, -0.37, 0., 0.91, 1.5707963}) {
+        for (double lon : {-2.6, -1.01, 0.6, 2.4}) {
+            for (double height : {0., 21., 400000.}) {
+                const auto xyz = converter.toCartesian({lat, lon, height});
+                const auto recovered = converter.toGeodetic(xyz);
+                EXPECT_NEAR(recovered.latitude, lat, 1e-11);
+                EXPECT_NEAR(recovered.longitude, lon, 1e-11);
+                EXPECT_NEAR(recovered.height, height, 1e-5);
+            }
+        }
+    }
+}
+
+TEST(CoordinateTest, PackedAnglesAtMinuteBoundaries)
+{
+    for (double packed : {45.30, -110.30, 0.01, -0.59, 130.59599999}) {
+        auto radians = AngleConverter::dmsToRadians(packed);
+        EXPECT_NEAR(AngleConverter::radiansToDMS(radians), packed, 1e-10);
+    }
 }

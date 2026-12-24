@@ -7,10 +7,10 @@
 ***************************************************************************/
 #pragma once
 
-#include <windows.h>
+#include "LegacyTypes.h"
 #include <math.h>
 
-#include "constant.h"
+#include "Constant.h"
 
 const double dfEarthGMIOD = sqrt( g_dfEarthGM / pow( g_dfEarthSemiMajor, 3.0 ) * 3600.0 );
 const double dfMuIOD = 1.0;

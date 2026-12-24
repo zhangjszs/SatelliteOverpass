@@ -9,6 +9,7 @@
 //----------------------------------------------------------------------------
 
 #include <math.h>
+#include <algorithm>
 #include "MATRIX_LEGACY.H"
 
 #include "CholeskyDecomposition.h"
@@ -1181,7 +1182,7 @@ bool cMatrix::PartitionedMatrixInverse( double *p11, double *p12, double *p22,
 		return false;
 	}
 
-	int n = __max( n1 * n1, n2 * n2 );
+	int n = std::max( n1 * n1, n2 * n2 );
 	double *p11o = new double[ n ];
 	double *p22o = new double[ n ];
 	double *t1 = new double[ n ];

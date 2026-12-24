@@ -69,7 +69,7 @@ namespace Physics
     constexpr double ASTRONOMICAL_UNIT_METER = 149597870691.0;
 
     constexpr double OBLIQUITY_J2000_SEC = 84381.412;
-    constexpr double OBLIQUITY_J2000_RAD = OBLIQUITY_J2000_SEC * SEC_TO_RAD;
+    constexpr double OBLIQUITY_J2000_RAD = OBLIQUITY_J2000_SEC * Angle::SEC_TO_RAD;
 }
 
 /**

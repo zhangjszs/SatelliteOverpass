@@ -18,421 +18,220 @@
  * @date 2026-02-08
  */
 
-#include <iostream>
-#include <fstream>
-#include <string>
-#include <vector>
+#include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
-#include <optional>
+#include <cmath>
 #include <filesystem>
 #include <format>
-#include <numbers>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
-#include <windows.h>
-#include "ModernConstants.h"
-#include "CoordinateSystem.h"
-#include "DataStructure.h"
-#include "TLE2PosVel.h"
-#include "include/Visualization/TerminalVisualizer.h"
-#include "DateTimeZ.h"
+#include "SatelliteOverpass.h"
 
 namespace fs = std::filesystem;
-using DateTimeZ = cDateTimeZ;
 using namespace SatelliteOverpass::Constants;
 using namespace SatelliteOverpass::CoordinateSystem;
 using namespace SatelliteOverpass::Visualization;
 
-/**
- * @class SatellitePassPredictor
- * @brief 卫星过顶预报器类
- *
- * 封装卫星过顶预报的核心功能，
- * 包括TLE数据解析、位置计算和过顶判断。
- */
-class SatellitePassPredictor
+namespace {
+
+// 所有命令行角度均用十进制度。仅在传给坐标转换器时转成弧度。
+struct PredictionConfig
 {
-public:
-    /**
-     * @struct SitePosition
-     * @brief 测站位置结构
-     */
-    struct SitePosition
-    {
-        double latitude;   // 纬度 (弧度)
-        double longitude;  // 经度 (弧度)
-        double height;    // 高度 (米)
-
-        SitePosition() : latitude(0.0), longitude(0.0), height(0.0) {}
-        SitePosition(double lat, double lon, double h)
-            : latitude(lat), longitude(lon), height(h) {}
-
-        /**
-         * @brief 获取ECEF坐标
-         */
-        CartesianPosition toECEF() const
-        {
-            CoordinateConverter converter;
-            return converter.toCartesian({latitude, longitude, height});
-        }
-    };
-
-    /**
-     * @struct ObservationResult
-     * @brief 观测结果结构
-     */
-    struct ObservationResult
-    {
-        double julianDate;
-        int year, month, day, hour, minute;
-        double second;
-        double elevation;
-        double azimuth;
-    };
-
-    /**
-     * @struct PredictionConfig
-     * @brief 预报配置结构
-     */
-    struct PredictionConfig
-    {
-        double startJD;           // 起始儒略日
-        double endJD;             // 结束儒略日
-        double timeStep;          // 时间步长 (天)
-        double elevationMask;    // 高度角掩码 (弧度)
-        std::string tleFilePath;
-        std::string outputFilePath;
-    };
-
-    /**
-     * @brief 默认配置
-     */
-    static PredictionConfig getDefaultConfig()
-    {
-        return {
-            0.0,                   // startJD (使用TLE历元)
-            1.0,                   // 1天
-            1.0 / 1440.0,          // 1分钟
-            0.0,                   // 0度
-            "",                    // tleFilePath (自动设置)
-            ""                     // outputFilePath (自动设置)
-        };
-    }
-
-    /**
-     * @brief 构造函数
-     * @param site 测站位置
-     * @param config 预报配置
-     */
-    SatellitePassPredictor(const SitePosition& site, PredictionConfig config)
-        : site_(site)
-        , config_(std::move(config))
-        , coordinateConverter_()
-    {
-        // 自动设置路径
-        if (config_.tleFilePath.empty()) {
-            config_.tleFilePath = (fs::current_path() / "data" / "25262_TLE.txt").string();
-        }
-        if (config_.outputFilePath.empty()) {
-            config_.outputFilePath = (fs::current_path() / "output" / "25262_Result.txt").string();
-        }
-    }
-
-    /**
-     * @brief 运行预报
-     * @return 观测结果列表
-     */
-    std::vector<ObservationResult> runPrediction(TerminalVisualizer& visualizer)
-    {
-        std::vector<ObservationResult> results;
-        allSkyPoints_.clear();
-
-        cTLE2PosVel tleProcessor;
-        std::vector<stSatelliteIOE> ioes;
-        if (!tleProcessor.ReadAllTLE(ioes, config_.tleFilePath.c_str())) {
-            visualizer.printError("Failed to read TLE file: " + config_.tleFilePath);
-            return results;
-        }
-
-        if (ioes.empty()) {
-            visualizer.printError("No TLE data found");
-            return results;
-        }
-
-        tleProcessor.SetOrbitalElements(ioes[0]);
-        tleProcessor.SetComputePositionOnly(false);
-
-        const CartesianPosition siteECEF = site_.toECEF();
-
-        double startJD = config_.startJD > 0.0 ? config_.startJD : ioes[0].GetRefJD();
-        double endJD = startJD + config_.endJD;
-
-        visualizer.printSeparator('-', 72);
-        visualizer.printInfo("Site Latitude", site_.latitude * RAD2DEG, 4);
-        visualizer.printInfo("Site Longitude", site_.longitude * RAD2DEG, 4);
-        visualizer.printInfo("Site Height", site_.height, 1);
-        visualizer.printSeparator('-', 72);
-
-        int year0, month0, day0, hour0, minute0;
-        double sec0;
-        DateTimeZ jdConv;
-        jdConv.JD2DateTime(startJD, year0, month0, day0, hour0, minute0, sec0);
-        int yearE, monthE, dayE, hourE, minuteE;
-        double secE;
-        jdConv.JD2DateTime(endJD, yearE, monthE, dayE, hourE, minuteE, secE);
-
-        std::cout << "\n";
-        visualizer.printHeader("Processing Satellite Pass Prediction");
-        std::cout << Color::BOLD << Color::BRIGHT_WHITE
-                  << "  Start: " << Color::BRIGHT_GREEN
-                  << std::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02.0f} UTC",
-                                 year0, month0, day0, hour0, minute0, sec0)
-                  << Color::RESET << "\n";
-        std::cout << Color::BOLD << Color::BRIGHT_WHITE
-                  << "  End:   " << Color::BRIGHT_GREEN
-                  << std::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02.0f} UTC",
-                                 yearE, monthE, dayE, hourE, minuteE, secE)
-                  << Color::RESET << "\n\n";
-
-        std::cout << Color::BRIGHT_CYAN << "  Computing orbit..." << Color::RESET << "\r";
-        std::cout.flush();
-
-        const double firstJD = startJD;
-
-        for (double tJD = startJD; tJD < endJD; tJD += config_.timeStep) {
-            std::array<double, 3> satPos{}, satVel{};
-            if (!tleProcessor.ComputeECEFPosVel(tJD, satPos.data(), satVel.data())) {
-                continue;
-            }
-
-            auto observation = calculateObservation(tJD, satPos, siteECEF);
-            if (!observation) continue;
-
-            double timeHours = (tJD - firstJD) * 24.0;
-            SkyPoint sp{observation->azimuth * RAD2DEG,
-                        observation->elevation * RAD2DEG,
-                        timeHours};
-            allSkyPoints_.push_back(sp);
-
-            if (observation->elevation > config_.elevationMask) {
-                results.push_back(*observation);
-            }
-        }
-
-        std::cout << Color::BRIGHT_GREEN << Color::BOLD
-                  << "  Prediction complete. "
-                  << Color::BRIGHT_YELLOW << allSkyPoints_.size() << " points computed, "
-                  << Color::BRIGHT_GREEN << results.size() << " visible points."
-                  << Color::RESET << "\n\n";
-
-        return results;
-    }
-
-    const std::vector<SkyPoint>& getSkyPoints() const { return allSkyPoints_; }
-
-    /**
-     * @brief 保存结果到文件
-     * @param results 观测结果列表
-     * @param filepath 输出文件路径
-     * @return 是否成功
-     */
-    bool saveResults(const std::vector<ObservationResult>& results,
-                     const std::string& filepath) const
-    {
-        std::ofstream outFile(filepath);
-        if (!outFile.is_open()) {
-            return false;
-        }
-
-        outFile << std::format("{:<20} {:<18} {:>4} {:>2} {:>2} {:>2} {:>2} {:>8.3f}  "
-                              "{:<10} {:>10.4f}  {:<10} {:>10.4f}\n",
-                              "JuliusDate", "TimeUTC",
-                              "Year", "Month", "Day", "Hour", "Minute", "Second",
-                              "Elevation", "deg", "Azimuth", "deg");
-
-        for (const auto& result : results) {
-            outFile << std::format("{:<20.10f} {:<18} {:>4} {:>2} {:>2} {:>2} {:>2} {:>8.3f}  "
-                                  "{:<10} {:>10.4f}  {:<10} {:>10.4f}\n",
-                                  result.julianDate,
-                                  "",
-                                  result.year, result.month, result.day,
-                                  result.hour, result.minute, result.second,
-                                  "", result.elevation * RAD2DEG,
-                                  "", result.azimuth * RAD2DEG);
-        }
-
-        outFile.close();
-        return true;
-    }
-
-private:
-    SitePosition site_;
-    PredictionConfig config_;
-    CoordinateConverter coordinateConverter_;
-    std::vector<SkyPoint> allSkyPoints_;
-
-    /**
-     * @brief 计算单个观测点
-     */
-    std::optional<ObservationResult> calculateObservation(
-        double jd,
-        const std::array<double, 3>& satPos,
-        const CartesianPosition& siteECEF) const
-    {
-        // 计算卫星相对于测站的向量
-        std::array<double, 3> deltaXYZ = {
-            satPos[0] - siteECEF.x,
-            satPos[1] - siteECEF.y,
-            satPos[2] - siteECEF.z
-        };
-
-        // 计算方位角和仰角
-        GeodeticPosition siteGeodetic(site_.latitude, site_.longitude, site_.height);
-        const auto spherical = coordinateConverter_.toSpherical(deltaXYZ, siteGeodetic);
-
-        // 转换时间
-        int year, month, day, hour, minute;
-        double second;
-        DateTimeZ jdConverter;
-        jdConverter.JD2DateTime(jd, year, month, day, hour, minute, second);
-
-        return ObservationResult{
-            jd, year, month, day, hour, minute, second,
-            spherical.elevation,
-            spherical.azimuth
-        };
-    }
+    std::string tleFilePath = "data/25262_TLE.txt";
+    std::string outputFilePath = "output/25262_Result.txt";
+    double latitude = 32.656465;
+    double longitude = 110.745166;
+    double height = 0;
+    double minElevation = 0;
+    int hours = 24;
+    int stepSeconds = 60;
+    int norad = 0;  // 默认选择文件中的首颗卫星
 };
 
-/**
- * @brief 传统格式兼容函数
- *
- * 为了向后兼容，保留传统的printf格式输出
- */
-void printResultsTraditional(const std::vector<SatellitePassPredictor::ObservationResult>& results)
+constexpr std::string_view usage = R"(Usage: SatelliteOverpassModern [options]
+  --tle PATH            TLE file (default data/25262_TLE.txt)
+  --output PATH         Results file (default output/25262_Result.txt)
+  --norad ID            Numeric satellite ID (default first record)
+  --latitude DEG        North positive, -90..90 (default 32.656465)
+  --longitude DEG       East positive, -180..180 (default 110.745166)
+  --height-m METRES     Site height, 0..10000000 (default 0)
+  --min-elevation DEG   Strict lower bound, 0..90 (default 0)
+  --hours N             Whole hours from TLE epoch, 1..168 (default 24)
+  --step-seconds N      Whole seconds between samples, 1..86400 (default 60)
+  --help                Show this help
+)";
+
+template<class T>
+T number(std::string_view key, std::string_view value, T low, T high)
 {
-    for (const auto& result : results) {
-        printf("%20.10f 时间UTC %4d %02d %02d %02d %02d %06.3f  "
-               "高度角 %10.4f  方位角 %10.4f\n",
-               result.julianDate,
-               result.year, result.month, result.day,
-               result.hour, result.minute, result.second,
-               result.elevation * RAD2DEG,
-               result.azimuth * RAD2DEG);
+    T result{};
+    const auto end = value.data() + value.size();
+    const auto [ptr, error] = std::from_chars(value.data(), end, result);
+    if (error != std::errc{} || ptr != end || !std::isfinite(result) || result < low || result > high) {
+        throw std::invalid_argument(std::format("Invalid value for {}: {}", key, value));
     }
+    return result;
 }
 
-/**
- * @class SiteInfoBuilder
- * @brief 测站信息构建器
- *
- * 提供便捷的测站配置接口
- */
-class SiteInfoBuilder
+PredictionConfig parseOptions(int argc, char* argv[])
 {
-public:
-    /**
-     * @brief 默认测站 (示例位置)
-     */
-    static SatellitePassPredictor::SitePosition getDefaultSite()
-    {
-        // 示例：北纬32.656465度，东经110.745166度
-        return {
-            32.656465 * DEG2RAD,
-            110.745166 * DEG2RAD,
-            0.0
-        };
+    PredictionConfig c;
+    for (int i = 1; i < argc; i += 2) {
+        const std::string_view key = argv[i];
+        if (i + 1 == argc || !*argv[i + 1] || std::string_view(argv[i + 1]).starts_with("--")) {
+            throw std::invalid_argument(std::format("Missing value for {}", key));
+        }
+        const std::string_view value = argv[i + 1];
+        if (key == "--tle") c.tleFilePath = value;
+        else if (key == "--output") c.outputFilePath = value;
+        else if (key == "--norad") c.norad = number(key, value, 1, 99999);
+        else if (key == "--latitude") c.latitude = number(key, value, -90., 90.);
+        else if (key == "--longitude") c.longitude = number(key, value, -180., 180.);
+        else if (key == "--height-m") c.height = number(key, value, 0., 1e7);
+        else if (key == "--min-elevation") c.minElevation = number(key, value, 0., 90.);
+        else if (key == "--hours") c.hours = number(key, value, 1, 168);
+        else if (key == "--step-seconds") c.stepSeconds = number(key, value, 1, 86400);
+        else throw std::invalid_argument(std::format("Unknown option: {}", key));
     }
+    return c;
+}
 
-    /**
-     * @brief 从度分秒创建测站位置
-     */
-    static SatellitePassPredictor::SitePosition fromDMS(
-        double latDeg, double latMin, double latSec,
-        double lonDeg, double lonMin, double lonSec,
-        double height = 0.0)
-    {
-        const double latitude = (latDeg + latMin / 60.0 + latSec / 3600.0) * DEG2RAD;
-        const double longitude = (lonDeg + lonMin / 60.0 + lonSec / 3600.0) * DEG2RAD;
-        return {latitude, longitude, height};
-    }
+std::string utc(double jd)
+{
+    using namespace std::chrono;
+    const auto sinceEpoch = duration<double>((jd - 2440587.5) * 86400.);
+    return std::format("{:%FT%T}Z", sys_time<milliseconds>{round<milliseconds>(sinceEpoch)});
+}
+
+struct Prediction
+{
+    double epoch;
+    int satelliteID;
+    std::vector<SkyPoint> samples;
+    std::vector<SkyPoint> visible;
 };
 
-/**
- * @brief 主函数
- */
-int main()
+Prediction runPrediction(const PredictionConfig& config)
+{
+    cTLE2PosVel processor;
+    std::vector<stSatelliteIOE> records;
+    if (!processor.ReadAllTLE(records, config.tleFilePath.c_str()) || records.empty()) {
+        throw std::runtime_error("Cannot read valid TLE data from " + config.tleFilePath);
+    }
+    const auto record = std::find_if(records.begin(), records.end(), [&](const auto& item) {
+        return config.norad == 0 || item.nSatelliteID == config.norad;
+    });
+    if (record == records.end()) {
+        throw std::runtime_error(std::format("NORAD ID {} not found", config.norad));
+    }
+    if (!processor.SetOrbitalElements(*record)) {
+        throw std::runtime_error("Cannot initialise orbital elements");
+    }
+    processor.SetComputePositionOnly(false);
+
+    const GeodeticPosition site(config.latitude * DEG2RAD, config.longitude * DEG2RAD, config.height);
+    const CoordinateConverter converter;
+    const auto origin = converter.toCartesian(site);
+    Prediction prediction{record->GetRefJD(), record->nSatelliteID, {}, {}};
+
+    // 按整数秒偏移采样 [历元, 终点)，不对儒略日连续做浮点累加。
+    for (int offset = 0; offset < config.hours * 3600; offset += config.stepSeconds) {
+        const double jd = prediction.epoch + offset / 86400.;
+        std::array<double, 3> pos{}, vel{};
+        if (!processor.ComputeECEFPosVel(jd, pos.data(), vel.data())) {
+            throw std::runtime_error("Orbit propagation failed at " + utc(jd));
+        }
+        const auto view = converter.toSpherical(
+            {pos[0] - origin.x, pos[1] - origin.y, pos[2] - origin.z}, site);
+        if (!std::isfinite(view.distance) || view.distance <= 0 ||
+            !std::isfinite(view.azimuth) || !std::isfinite(view.elevation)) {
+            throw std::runtime_error("Invalid observation at " + utc(jd));
+        }
+        const SkyPoint point{view.azimuth * RAD2DEG, view.elevation * RAD2DEG, offset / 3600.};
+        prediction.samples.push_back(point);
+        if (point.elevation > config.minElevation) prediction.visible.push_back(point);
+    }
+    return prediction;
+}
+
+void saveResults(const PredictionConfig& config, const Prediction& prediction)
+{
+    const fs::path path(config.outputFilePath);
+    if (fs::exists(path) && fs::equivalent(config.tleFilePath, path)) {
+        throw std::invalid_argument("TLE input and output must be different files");
+    }
+    if (path.has_parent_path()) fs::create_directories(path.parent_path());
+    std::ofstream out(path);
+    if (!out) throw std::runtime_error("Cannot open output file: " + config.outputFilePath);
+
+    out << "JulianDate UTC Elevation_deg Azimuth_deg\n";
+    for (const auto& point : prediction.visible) {
+        const double jd = prediction.epoch + point.timeHours / 24.;
+        out << std::format("{:.10f} {} {:.4f} {:.4f}\n", jd, utc(jd), point.elevation, point.azimuth);
+    }
+    out.close();
+    if (!out) throw std::runtime_error("Cannot write output file: " + config.outputFilePath);
+}
+
+void showResults(const PredictionConfig& config, const Prediction& prediction)
 {
     TerminalVisualizer viz;
-
     viz.printBanner();
+    viz.printInfo("TLE File", config.tleFilePath);
+    viz.printInfo("NORAD ID", std::to_string(prediction.satelliteID));
+    viz.printInfo("Site (lat, lon, m)", std::format("{}, {}, {}", config.latitude, config.longitude, config.height));
+    viz.printInfo("Start UTC", utc(prediction.epoch));
+    viz.printInfo("End UTC (exclusive)", utc(prediction.epoch + config.hours / 24.));
+    viz.printInfo("Time Step", std::format("{} sec", config.stepSeconds));
+    viz.printInfo("Elevation Mask", std::format("{} deg", config.minElevation));
+    std::cout << std::format("  {} points computed, {} visible points.\n",
+                             prediction.samples.size(), prediction.visible.size());
 
-    try {
-        viz.printHeader("Configuration");
-
-        auto site = SiteInfoBuilder::getDefaultSite();
-        auto config = SatellitePassPredictor::getDefaultConfig();
-
-        viz.printInfo("TLE File", config.tleFilePath);
-        viz.printInfo("Output File", config.outputFilePath);
-        viz.printInfo("Time Step", std::format("{:.1f} sec", config.timeStep * 86400.0));
-        viz.printInfo("Elevation Mask", std::format("{:.1f} deg", config.elevationMask * RAD2DEG));
-        viz.printInfo("Duration", std::format("{:.1f} days", config.endJD));
-
-        SatellitePassPredictor predictor(site, config);
-        auto results = predictor.runPrediction(viz);
-
-        const auto& skyPoints = predictor.getSkyPoints();
-
-        if (!skyPoints.empty()) {
-            viz.drawSkyPlot(skyPoints, 16);
+    const auto passes = TerminalVisualizer::extractPasses(prediction.samples, config.minElevation);
+    std::cout << std::format("  Visible passes: {}\n", passes.size());
+    if (passes.empty()) {
+        viz.printWarning("No visible passes found in the prediction window.");
+    } else {
+        viz.drawSkyPlot(prediction.visible);
+        viz.drawElevationTimeline(prediction.samples, 70, 18, config.minElevation);
+        viz.printPassSummary(passes);
+        viz.printHeader("First and last visible samples (UTC)");
+        for (size_t i = 0; i < passes.size(); ++i) {
+            std::cout << std::format("  #{}  {}  {}\n", i + 1,
+                utc(prediction.epoch + passes[i].startTimeHours / 24.),
+                utc(prediction.epoch + passes[i].endTimeHours / 24.));
         }
+        const auto peak = std::max_element(passes.begin(), passes.end(), [](const auto& a, const auto& b) {
+            return a.maxElevation < b.maxElevation;
+        });
+        std::cout << std::format("  Max pass elevation: {:.4f} deg\n", peak->maxElevation);
+    }
+    viz.printSuccess("Saved visible observations to " + config.outputFilePath);
+}
 
-        if (!skyPoints.empty()) {
-            viz.drawElevationTimeline(skyPoints, 70, 18);
-        }
+} // namespace
 
-        auto passes = TerminalVisualizer::extractPasses(skyPoints, 5.0);
-
-        if (!passes.empty()) {
-            viz.printPassSummary(passes);
-        }
-
-        viz.printHeader("Results");
-
-        if (!results.empty()) {
-            if (predictor.saveResults(results, config.outputFilePath)) {
-                viz.printSuccess("Saved " + std::to_string(results.size()) +
-                                 " visible observations to: " + config.outputFilePath);
-            } else {
-                viz.printError("Cannot open output file: " + config.outputFilePath);
-            }
-
-            viz.printSubSeparator('-', 72);
-            viz.printInfo("Visible Passes Found", static_cast<double>(passes.size()), 0);
-
-            if (!passes.empty()) {
-                viz.printInfo("Max Pass Elevation", passes[0].maxElevation, 1);
-            }
-
-            std::cout << "\n";
-
-            viz.printSeparator('-', 72);
-            std::cout << Color::DIM
-                      << "  Detailed observation data (traditional format):"
-                      << Color::RESET << "\n\n";
-            printResultsTraditional(results);
-        } else {
-            viz.printWarning("No visible passes found in the prediction window.");
-        }
-
-        std::cout << "\n";
-        viz.printSuccess("Prediction completed successfully.");
-        viz.printSeparator('=', 72);
+int main(int argc, char* argv[])
+{
+    if (argc == 2 && std::string_view(argv[1]) == "--help") {
+        std::cout << usage;
         return 0;
-
+    }
+    try {
+        const auto config = parseOptions(argc, argv);
+        const auto prediction = runPrediction(config);
+        saveResults(config, prediction);
+        showResults(config, prediction);
+        return 0;
     } catch (const std::exception& e) {
-        viz.printError(std::string("Exception: ") + e.what());
+        std::cerr << "Error: " << e.what() << '\n';
         return 1;
     }
 }

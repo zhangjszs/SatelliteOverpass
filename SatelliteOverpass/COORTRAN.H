@@ -9,7 +9,7 @@
 #define COORTRAN_H
 
 #include <math.h>
-#include "Matrix.h"
+#include "MATRIX_LEGACY.H"
 
 
 class cCoorTrans

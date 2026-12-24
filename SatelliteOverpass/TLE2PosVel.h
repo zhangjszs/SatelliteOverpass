@@ -14,7 +14,6 @@
 ***************************************************************************/
 #pragma once
 
-#include <windows.h>
 #include "DataStructure.h"
 
 #include <array>

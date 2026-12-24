@@ -59,7 +59,8 @@ struct GeodeticPosition
      */
     bool isValid() const noexcept
     {
-        return std::abs(latitude) <= M_PI_2 && std::abs(longitude) <= M_PI && height >= 0.0;
+        return std::abs(latitude) <= M_PI_2 && std::abs(longitude) <= M_PI
+            && std::isfinite(height) && height >= 0.0;
     }
 };
 
@@ -92,7 +93,7 @@ struct CartesianPosition
      */
     bool isValid() const noexcept
     {
-        return magnitude() > 1e-10;
+        return std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && magnitude() > 1e-10;
     }
 };
 
@@ -142,11 +143,11 @@ class CoordinateConverter
 public:
     /**
      * @brief 构造函数
-     * @param semiMajor 半长轴 (米)，默认WGS84参数
-     * @param flattening 扁率分母，默认WGS84参数
+     * @param semiMajor 半长轴 (米)，默认与 Earth 常量一致
+     * @param flattening 扁率分母，默认与 Earth 常量一致
      */
     explicit CoordinateConverter(
-        double semiMajor = 6378136.5,
+        double semiMajor = 6378136.49,
         double flattening = 298.25642) noexcept;
 
     /**
@@ -236,17 +237,12 @@ public:
 
     /**
      * @brief 坐标转换 (BLH <-> ECEF) 核心函数
-     * @param x X坐标 (米)
-     * @param y Y坐标 (米)
-     * @param z Z坐标 (米)
-     * @param b 纬度输出 (弧度)
-     * @param l 经度输出 (弧度)
-     * @param h 高度输出 (米)
-     * @param toGeodetic true: XYZ->BLH, false: BLH->XYZ
+     * @param toGeodetic true 时输入 XYZ，输出纬度、经度和高度。false 时方向相反。
+     * 角度单位为弧度，距离单位为米。
      */
     void convertXYZ2BLH(
-        double x, double y, double z,
-        double& b, double& l, double& h,
+        double first, double second, double third,
+        double& out1, double& out2, double& out3,
         bool toGeodetic) const noexcept;
 
     /**

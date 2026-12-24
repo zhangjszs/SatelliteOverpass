@@ -6,7 +6,7 @@
 ***************************************************************************************/
 #pragma once
 
-#include <windows.h>
+#include "LegacyTypes.h"
 
 class cGreenwichST
 {
@@ -27,6 +27,4 @@ public:
 	static BOOL ComputeGSTMatrixTOD2ECEF( double dfIntJD, double dfFractionJD, 
 		                                  double dfEquinoxEquation, double *pdfGSTMatrix );
 };
-
-#endif
 

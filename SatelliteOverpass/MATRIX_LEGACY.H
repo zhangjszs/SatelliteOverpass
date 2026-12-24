@@ -5,7 +5,7 @@
 ******************************************************************************/
 #pragma once
 
-#include <windows.h>
+#include "LegacyTypes.h"
 
 class cMatrix
 {

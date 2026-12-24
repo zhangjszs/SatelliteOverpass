@@ -14,9 +14,9 @@
 ***************************************************************************/
 #pragma once
 
-#include <windows.h>
-#include "DataStructure.h"
+#include "Core/DataStructures.h"
 
+#include <array>
 #include <string>
 #include <fstream>
 #include <vector> 

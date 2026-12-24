@@ -16,6 +16,7 @@
 #if!defined INC_DATASTRUCTURE
 #define INC_DATASTRUCTURE
 
+#include "LegacyTypes.h"
 #include <string>
 #include <stdio.h>
 #include <vector>
@@ -32,7 +33,7 @@ struct stTrackStation
 	double dfSinLat, dfCosLat;					
 	double dfECEFX, dfECEFY, dfECEFZ;			// in meter
 
-	char szName[ _MAX_PATH ];
+	char szName[ LegacyPathCapacity ];
 	int nSiteNo;
 
 	// 1 for Laser 
@@ -156,8 +157,8 @@ struct stVisComControl
 {
 	BOOL bInit;
 
-	char szStationDataFile[ _MAX_PATH ];
-	char szSatelliteDataFile[ _MAX_PATH ];
+	char szStationDataFile[ LegacyPathCapacity ];
+	char szSatelliteDataFile[ LegacyPathCapacity ];
 
 	// start date/time and prediction period of time
 	int nYear, nMonth, nDay, nHour;	// in UTC
@@ -166,15 +167,15 @@ struct stVisComControl
 	double dfJDEnd;		// dfJDBegin + dfPredictionDas	in UTC
 	
 	// gravity model
-	char szGravityFile[ _MAX_PATH ];
-	char szGravityModel[ _MAX_PATH ];
+	char szGravityFile[ LegacyPathCapacity ];
+	char szGravityModel[ LegacyPathCapacity ];
 	int nMaxGravityDegree;
 
 	// Initial Orbital Elements (IOE)
 	int nIOEType;	// 1 for IRV, 2 for TLE, 3 for EOSMOE
-	char szIOEFile[ _MAX_PATH ];
+	char szIOEFile[ LegacyPathCapacity ];
 
-	char szCatalogFile[ _MAX_PATH ];
+	char szCatalogFile[ LegacyPathCapacity ];
 
 	// visibility condition
 	stVisibilityCondition stVisibility;
@@ -451,10 +452,10 @@ struct stInternalIRV
 struct stElementConversionControl
 {
 	char nSourceType;	// 1 for IRV, 2 for TLE, 3 for EOSMOE
-	char szSourceFile[ _MAX_PATH ];
+	char szSourceFile[ LegacyPathCapacity ];
 
 	char nResultType;
-	char szResultFile[ _MAX_PATH ];
+	char szResultFile[ LegacyPathCapacity ];
 
 	// reference epoch
 	int nYear, nMonth, nDay, nHour;	// in UTC

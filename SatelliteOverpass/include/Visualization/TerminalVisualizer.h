@@ -88,7 +88,7 @@ public:
     void drawSkyPlot(const std::vector<SkyPoint>& points, int radius = 16) const;
 
     void drawElevationTimeline(const std::vector<SkyPoint>& points,
-                               int width = 70, int height = 18) const;
+                               int width = 70, int height = 18, double minElevation = 0.0) const;
 
     void printHeader(const std::string& title) const;
 
@@ -130,7 +130,7 @@ private:
     void plotTimeline(std::vector<std::string>& canvas,
                       const std::vector<SkyPoint>& points,
                       int width, int height,
-                      double timeMin, double timeMax) const;
+                      double timeMin, double timeMax, double minElevation) const;
 
     static void worldToCanvas(double azimuth, double elevation,
                               int radius, int centerX, int centerY,
@@ -235,8 +235,8 @@ inline void TerminalVisualizer::worldToCanvas(double azimuth, double elevation,
     double elevDeg = elevation;
     double r = static_cast<double>(radius) * (90.0 - elevDeg) / 90.0;
 
-    cx = centerX + static_cast<int>(std::sin(azRad) * r * 2.0 + 0.5);
-    cy = centerY - static_cast<int>(std::cos(azRad) * r + 0.5);
+    cx = centerX + static_cast<int>(std::lround(std::sin(azRad) * r * 2.0));
+    cy = centerY - static_cast<int>(std::lround(std::cos(azRad) * r));
 }
 
 inline bool TerminalVisualizer::isCanvasValid(int x, int y, int w, int h)
@@ -254,8 +254,8 @@ inline void TerminalVisualizer::drawPolarGrid(std::vector<std::string>& canvas,
         double ar = a * M_PI / 180.0;
         for (int ri = 1; ri <= 3; ri++) {
             double rv = static_cast<double>(radius) * static_cast<double>(ri) / 3.0;
-            int cx = centerX + static_cast<int>(std::sin(ar) * rv * 2.0 + 0.5);
-            int cy = centerY - static_cast<int>(std::cos(ar) * rv + 0.5);
+            int cx = centerX + static_cast<int>(std::lround(std::sin(ar) * rv * 2.0));
+            int cy = centerY - static_cast<int>(std::lround(std::cos(ar) * rv));
             if (isCanvasValid(cx, cy, w, h) && canvas[static_cast<size_t>(cy)][static_cast<size_t>(cx)] == ' ') {
                 canvas[static_cast<size_t>(cy)][static_cast<size_t>(cx)] = '.';
             }
@@ -265,9 +265,9 @@ inline void TerminalVisualizer::drawPolarGrid(std::vector<std::string>& canvas,
     for (int i = 0; i < 4; i++) {
         double a = static_cast<double>(i) * 90.0 * M_PI / 180.0;
         double rv = static_cast<double>(radius) + 1.0;
-        int lx = centerX + static_cast<int>(std::sin(a) * rv * 2.0 + 0.5);
-        int ly = centerY - static_cast<int>(std::cos(a) * rv + 0.5);
-        const char* labels[] = {"E", "S", "W", "N"};
+        int lx = centerX + static_cast<int>(std::lround(std::sin(a) * rv * 2.0));
+        int ly = centerY - static_cast<int>(std::lround(std::cos(a) * rv));
+        const char* labels[] = {"N", "E", "S", "W"};
         if (isCanvasValid(lx, ly, w, h)) {
             canvas[static_cast<size_t>(ly)][static_cast<size_t>(lx)] = labels[i][0];
         }
@@ -276,8 +276,8 @@ inline void TerminalVisualizer::drawPolarGrid(std::vector<std::string>& canvas,
     for (double a = 0.0; a < 360.0; a += 15.0) {
         double ar = a * M_PI / 180.0;
         double rv = static_cast<double>(radius);
-        int tx = centerX + static_cast<int>(std::sin(ar) * rv * 2.0 + 0.5);
-        int ty = centerY - static_cast<int>(std::cos(ar) * rv + 0.5);
+        int tx = centerX + static_cast<int>(std::lround(std::sin(ar) * rv * 2.0));
+        int ty = centerY - static_cast<int>(std::lround(std::cos(ar) * rv));
         if (isCanvasValid(tx, ty, w, h) && canvas[static_cast<size_t>(ty)][static_cast<size_t>(tx)] == ' ') {
             canvas[static_cast<size_t>(ty)][static_cast<size_t>(tx)] = '+';
         }
@@ -417,19 +417,17 @@ inline void TerminalVisualizer::drawTimelineGrid(std::vector<std::string>& canva
 inline void TerminalVisualizer::plotTimeline(std::vector<std::string>& canvas,
                                               const std::vector<SkyPoint>& points,
                                               int width, int height,
-                                              double timeMin, double timeMax) const
+                                              double timeMin, double timeMax, double minElevation) const
 {
     const int plotW = width - 8;
     const int plotH = height;
     const double timeRange = timeMax - timeMin;
 
-    if (timeRange <= 0.0) return;
-
     for (const auto& pt : points) {
-        if (pt.elevation < 0.0) continue;
-        double frac = (pt.timeHours - timeMin) / timeRange;
+        if (pt.elevation <= minElevation) continue;
+        double frac = timeRange > 0.0 ? (pt.timeHours - timeMin) / timeRange : 0.0;
         int x = static_cast<int>(frac * static_cast<double>(plotW - 2)) + 1;
-        int y = static_cast<int>(pt.elevation * static_cast<double>(plotH) / 90.0);
+        int y = std::min(plotH - 1, static_cast<int>(pt.elevation * plotH / 90.0));
         y = height - 1 - y;
 
         if (x >= 0 && x < plotW && y >= 0 && y < height) {
@@ -441,7 +439,7 @@ inline void TerminalVisualizer::plotTimeline(std::vector<std::string>& canvas,
 
 inline void TerminalVisualizer::drawElevationTimeline(
     const std::vector<SkyPoint>& points,
-    int width, int height) const
+    int width, int height, double minElevation) const
 {
     if (points.empty()) {
         printWarning("No data points available for elevation timeline.");
@@ -463,7 +461,7 @@ inline void TerminalVisualizer::drawElevationTimeline(
     }
 
     drawTimelineGrid(canvas, width, height, timeMin, timeMax);
-    plotTimeline(canvas, points, width, height, timeMin, timeMax);
+    plotTimeline(canvas, points, width, height, timeMin, timeMax, minElevation);
 
     std::cout << "\n";
     std::cout << Color::BOLD << Color::BRIGHT_CYAN
