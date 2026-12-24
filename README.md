@@ -25,193 +25,93 @@ SatelliteOverpass 是一个基于 **C++20** 的卫星过顶预报系统，用于
 
 ---
 
-## 📁 项目结构
+## 快速开始
 
-```
-SatelliteOverpass/
-├── include/                    # 📚 现代化头文件目录
-│   ├── SatelliteOverpass.h     # 主头文件
-│   ├── Core/                   # 核心模块
-│   │   ├── Constants.h         # C++20 常量定义
-│   │   ├── Exceptions.h        # 异常处理系统
-│   │   └── DataStructures.h    # 数据结构
-│   ├── Math/                   # 数学模块
-│   │   └── CoordinateSystem.h  # 坐标转换系统
-│   ├── Time/                   # 时间模块
-│   │   ├── DateTime.h          # 日期时间处理
-│   │   └── GreenwichSiderealTime.h
-│   └── Orbit/                  # 轨道模块
-│       └── OrbitalElements.h   # TLE解析和轨道计算
-│
-├── SatelliteOverpass/          # 📂 源代码目录
-│   ├── include/               # 内部头文件
-│   ├── tests/                 # 🧪 单元测试
-│   │   ├── test_main.cpp      # 测试入口
-│   │   ├── test_constants.cpp # 常量测试
-│   │   ├── test_coordinates.cpp # 坐标转换测试
-│   │   └── test_exceptions.cpp # 异常测试
-│   ├── data/                  # 输入数据
-│   │   └── 25262_TLE.txt
-│   ├── output/                # 输出结果
-│   │   └── 25262_Result.txt
-│   ├── SatelliteOverpassModern.cpp  # 现代化主程序
-│   ├── SatelliteOverpass.cpp        # 传统主程序
-│   └── (其他遗留模块)
-│
-├── CMakeLists.txt             # 🏗️ CMake 构建配置
-├── SatelliteOverpass.sln      # Visual Studio 解决方案
-└── README.md                  # 本文件
-```
+在仓库根目录运行以下命令。默认输入为 `data/25262_TLE.txt`，程序会创建 `output/`，并将结果写入 `output/25262_Result.txt`。相对路径从运行命令的目录解析。
 
----
+需要 CMake 3.20 或更高版本和支持 C++20 `std::format`、`std::chrono` 格式化的标准库。测试默认开启，CMake 首次配置会下载 GoogleTest 1.14.0。离线构建可指定本地源码目录 `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/path/to/googletest`，仅构建程序可用 `-DBUILD_TESTING=OFF`。
 
-## 🚀 快速开始
-
-### 系统要求
-
-- **操作系统**：Windows 10/11, Linux, macOS
-- **编译器**：支持 C++20 的编译器
-  - Visual Studio 2019+ (MSVC v142+)
-  - GCC 10+
-  - Clang 12+
-- **CMake**：3.20 或更高版本
-- **可选**：Google Test (用于单元测试)
-
-### 编译方法
-
-#### 方法一：使用 CMake（推荐）
+### Linux（GCC 14）
 
 ```bash
-# 克隆仓库
-cd SatelliteOverpass
-
-# 创建构建目录
-mkdir build && cd build
-
-# 配置
-cmake .. -DCMAKE_BUILD_TYPE=Release
-
-# 编译
-cmake --build . --config Release -j$(nproc)
-
-# 运行测试
-ctest -C Release --output-on-failure
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 3
+ctest --test-dir build --output-on-failure
+./build/bin/SatelliteOverpassModern
 ```
 
-#### 方法二：使用 Visual Studio
+### Windows（Visual Studio 2022）
 
 ```powershell
-# 生成 Visual Studio 项目
-cmake .. -G "Visual Studio 17 2022" -A x64
-
-# 打开解决方案
-start SatelliteOverpass.sln
-
-# 在 Visual Studio 中构建 (F7)
-```
-
-#### 方法三：直接编译（传统方式）
-
-```powershell
-cd SatelliteOverpass
-msbuild SatelliteOverpass.sln /p:Configuration=Release /p:Platform=x64
-```
-
-### 运行程序
-
-```powershell
-# 运行现代化版本
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 .\build\bin\Release\SatelliteOverpassModern.exe
-
-# 或传统版本
-.\build\bin\Release\SatelliteOverpass.exe
 ```
 
----
+传统入口 `SatelliteOverpassLegacy` 依赖 Windows API，仅在 Windows 构建。
 
-## 💻 使用示例
+## 预报示例
 
-### 现代化 API（推荐）
+随仓库提供的是历史演示数据。虽然沿用了旧文件名，数据行中的 NORAD 编号为 **25544**，历元为 **2024-05-19 12:00 UTC**。默认测站在北纬 32.656465°、东经 110.745166°，椭球高 0 米。程序从历元开始，每 60 秒算一次，持续 24 小时，不含结束时刻。
+
+默认样例应得到 1440 个采样点，仰角大于 0° 的有 58 个，共 7 段，最高采样仰角约为 39.3454°。第一段的首末可见采样时间是 15:11 和 15:20 UTC。输出时间取决于采样步长，过境起止和峰值没有插值。这里的可见性仅按几何仰角判断，未考虑光照、天气和地形。
+
+例如，选择同一颗卫星，改用南纬 33.87°、西经 70.64° 的测站，仅导出仰角大于 12° 的记录。
+
+```bash
+./build/bin/SatelliteOverpassModern --tle data/25262_TLE.txt --norad 25544 \
+  --latitude -33.87 --longitude -70.64 --height-m 520 \
+  --hours 24 --step-seconds 67 --min-elevation 12 --output output/west.txt
+```
+
+| 参数 | 含义 | 默认值 |
+|---|---|---|
+| `--tle`、`--output` | 输入和输出文件，必须是不同文件 | 见快速开始 |
+| `--norad` | 数字卫星编号，1 到 99999 | 文件第一条记录 |
+| `--latitude`、`--longitude` | 十进制度，北纬、东经为正 | 32.656465、110.745166 |
+| `--height-m` | 椭球高，0 到 10000000 米 | 0 |
+| `--hours` | 从 TLE 历元开始的整小时数，1 到 168 | 24 |
+| `--step-seconds` | 整数秒，1 到 86400 | 60 |
+| `--min-elevation` | 仰角须严格大于该值，0° 到 90° | 0 |
+
+用 `--help` 查看参数。程序先校验整个输入文件，再选择第一个匹配的记录。输入不合法、指定编号不存在、轨道计算出错或文件保存失败均返回非零退出码。若计算成功但没有满足条件的采样点，程序会覆盖旧结果，仅保留表头。
+
+## 库和测试
+
+CMake 目标 `SatelliteOverpassLib` 提供头文件搜索路径。下面的示例演示如何把测站经纬度换算为地心地固坐标（ECEF）。
 
 ```cpp
 #include <SatelliteOverpass.h>
 #include <iostream>
 
-using namespace SatelliteOverpass;
-
 int main()
 {
-    try {
-        // 配置测站位置
-        Math::GeodeticPosition site(
-            32.656465 * Core::DEG2RAD,  // 纬度
-            110.745166 * Core::DEG2RAD, // 经度
-            0.0                          // 高度
-        );
-
-        // 配置预报参数
-        Core::PredictionConfig config;
-        config.startJD = 0.0;           // 使用TLE历元
-        config.endJD = 1.0;             // 预报1天
-        config.timeStep = 1.0 / 1440.0; // 1分钟步长
-        config.elevationMask = 0.0;     // 0度仰角掩码
-
-        // 创建预报器并运行
-        Core::SatellitePassPredictor predictor(site, config);
-        auto results = predictor.runPrediction();
-
-        // 输出结果
-        std::cout << "找到 " << results.size() << " 个可见过顶\n";
-        
-        // 保存到文件
-        predictor.saveResults(results, "output.txt");
-
-    } catch (const Exceptions::SatelliteException& e) {
-        std::cerr << "错误: " << e.what() << std::endl;
-        return 1;
-    }
-
-    return 0;
+    using namespace SatelliteOverpass;
+    CoordinateSystem::CoordinateConverter converter;
+    const auto site = converter.toCartesian({
+        32.656465 * Constants::DEG2RAD, 110.745166 * Constants::DEG2RAD, 0.0
+    });
+    std::cout << site.x << ' ' << site.y << ' ' << site.z << '\n';
 }
 ```
 
-### 传统 API（向后兼容）
-
-```cpp
-#include "DataStructure.h"
-#include "TLE2PosVel.h"
-
-// 传统代码继续使用原有接口
-// 详见 SatelliteOverpass.cpp
-```
-
----
-
-## 🧪 运行测试
+坐标、TLE 和命令行回归测试位于 `SatelliteOverpass/tests/`。单独运行这些测试可用以下命令。
 
 ```bash
-# 运行所有测试
-cd build
-ctest -C Release
-
-# 运行特定测试
-.\bin\Release\SatelliteOverpassTests.exe --gtest_filter="ConstantsTest.*"
-.\bin\Release\SatelliteOverpassTests.exe --gtest_filter="CoordinateTest.*"
-.\bin\Release\SatelliteOverpassTests.exe --gtest_filter="ExceptionTest.*"
-
-# 详细输出
-.\bin\Release\SatelliteOverpassTests.exe --gtest_also_run_disabled_tests --gtest_repeat=3
+ctest --test-dir build -C Release -R 'CoordinateTest|TLETest|PredictionCLI' --output-on-failure
 ```
 
-### 测试覆盖
+### 数值交叉验证
 
-- ✅ **ConstantsTest**：验证所有数学、物理常量
-- ✅ **CoordinateTest**：测试坐标转换精度（往返误差 < 1e-6）
-- ✅ **ExceptionTest**：验证错误处理和异常机制
-- ⏳ **OrbitalTest**：轨道计算测试（计划中）
-- ⏳ **TimeTest**：时间系统测试（计划中）
+Linux CI 还用 Python 的 sgp4 和 PROJ 独立计算参考结果。该步骤对 C++ 程序的构建和运行没有额外依赖。在已激活的 Python 3.12 虚拟环境中，可从仓库根目录复现。
 
----
+```bash
+python -m pip install --only-binary=:all: sgp4==2.27 pyproj==3.8.0
+python SatelliteOverpass/tests/compare_orbits.py build/bin/SatelliteOverpassModern
+```
+
+测试将样例和 5 套合成轨道分别放在 8 组测站与采样条件下运行，覆盖极点、西经、闰日、跨年及深空传播分支。逐行比较导出的儒略日和 UTC 时间（容差 1 毫秒）、仰角和方位角（容差 0.0001°），并检查终端显示的每段首末采样时刻。对照沿用项目的椭球参数，并取 UT1 约等于 UTC。这些容差只用于程序间比较，实际观测误差还受轨道数据和模型影响。
 
 ## 🏗️ 核心模块
 
@@ -257,73 +157,26 @@ ctest -C Release
 
 ---
 
-## 📝 文件格式
+## 文件格式
 
-### TLE 数据文件格式（data/25262_TLE.txt）
+### TLE 输入
 
-```
-1 25262U 98018A   25274.24137836  .00112643  00000-0  18714-2 0  9997
-2 25262  86.3847   3.0239 0071604 199.5884 160.2622 15.48784693463382
-```
+每条记录由可选的标题和两行各 69 列的 TLE 组成。支持空行、以 `#` 开头的注释和 CRLF 换行。两行的数字卫星编号必须匹配，第 69 列为校验位。若旧拷贝校验失败，请核对源数据或使用仓库中的样例。预报新的时间段需要换用相应历元的 TLE。
 
-**第一行说明**：
-- 列 1：行号（1）
-- 列 2-6：卫星编号（NORAD ID）
-- 列 8：卫星分类
-- 列 10-11：国际标识符（发射年份）
-- 列 19-32：历元时间（儒略日）
-- 列 34-43：平均运动的一阶时间导数
-- 列 54-61：BSTAR 拖力系数
-
-**第二行说明**：
-- 列 1：行号（2）
-- 列 3-7：卫星编号
-- 列 9-16：轨道倾角（度）
-- 列 18-25：升交点赤经（度）
-- 列 27-33：偏心率
-- 列 35-42：近地点幅角（度）
-- 列 44-51：平近点角（度）
-- 列 53-63：平均运动（圈/天）
-
-### 输出文件格式（output/25262_Result.txt）
-
-```
-JuliusDate              TimeUTC         Year Mon Day Hour Min  Second   Elevation   deg    Azimuth   deg
-2460950.1323505579                     2025  10   1   15  10  35.088            1.7327         133.0746
+```text
+ISS (ZARYA)
+1 25544U 98067A   24140.50000000  .00016717  00000-0  10270-3 0  9991
+2 25544  51.6400 200.0000 0007000  50.0000 310.0000 15.50000000400001
 ```
 
-**字段说明**：
-- **儒略日**：连续的日计数
-- **时间UTC**：年 月 日 时 分 秒
-- **高度角**：卫星相对于地平线的仰角（度），正值表示在地平线以上
-- **方位角**：卫星相对于正北的方向角（度），0°=北，90°=东，180°=南，270°=西
+### 现代程序输出
 
----
+每个可见采样点占一行。四列用空格分隔，依次为儒略日、UTC 时间、仰角和方位角。角度单位为度，方位角从正北顺时针量起。
 
-## 🔧 配置说明
-
-### 测站位置配置
-
-在现代化代码中修改：
-
-```cpp
-// SatelliteOverpassModern.cpp
-auto site = SiteInfoBuilder::getDefaultSite();
-// 或使用自定义位置
-Math::GeodeticPosition site(lat * Core::DEG2RAD, lon * Core::DEG2RAD, height);
+```text
+JulianDate UTC Elevation_deg Azimuth_deg
+2460450.1326388889 2024-05-19T15:11:00.000Z 3.3919 192.8944
 ```
-
-### 预报参数配置
-
-```cpp
-Core::PredictionConfig config;
-config.startJD = 0.0;           // 起始儒略日（0表示使用TLE历元）
-config.endJD = 1.0;             // 预报时长（天）
-config.timeStep = 1.0 / 1440.0; // 时间步长（天）= 1分钟
-config.elevationMask = 0.0;     // 仰角掩码（弧度）
-```
-
----
 
 ## ⚠️ 注意事项
 

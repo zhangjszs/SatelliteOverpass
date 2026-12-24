@@ -8,7 +8,7 @@
 ***************************************************************************************/
 
 #include <math.h>
-#include "constant.h"
+#include "Constant.h"
 #include "GreenwichSiderealTime.h"
 
 cGreenwichST::cGreenwichST()

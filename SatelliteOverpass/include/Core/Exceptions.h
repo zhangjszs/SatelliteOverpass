@@ -420,7 +420,7 @@ public:
         if (isSuccess()) {
             return func(value_);
         }
-        return Result<T>(exception_);
+        return Result<T>::error(exception_);
     }
 
     /**
@@ -432,7 +432,7 @@ public:
         if (isError()) {
             return func(exception_);
         }
-        return Result<T>(value_);
+        return Result<T>::success(value_);
     }
 
 private:

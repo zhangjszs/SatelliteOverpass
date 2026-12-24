@@ -27,10 +27,18 @@
 #undef UNICODE
 
 #include <math.h>
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <string_view>
+#include <type_traits>
 #include "TLE2PosVel.h"
 #include "GreenwichSiderealTime.h"
 #include "DateTimeZ.h"
-#include "constant.h"
+#include "Constant.h"
 
 
 cTLE2PosVel::cTLE2PosVel()
@@ -89,44 +97,15 @@ cTLE2PosVel::~cTLE2PosVel()
 
   Read the TLE of the given satellite ID from the given file
 
-  each set of TLE is given in 3 lines
+  Each record consists of two fixed-width rows and an optional title.
 
 *******************************************************************************************/
 
-bool cTLE2PosVel::ReadTLE( int nNORADID, char *szFileName )
+bool cTLE2PosVel::ReadTLE(int nNORADID, char* szFileName)
 {
-	// check whether the given file exists
-	WIN32_FIND_DATA FindFileData;
-
-	HANDLE hFile = FindFirstFile( szFileName, &FindFileData );
-
-	if( hFile == INVALID_HANDLE_VALUE ) return false;
-
-	FindClose( hFile );
-
-	string line;
-	ifstream in( szFileName );
-
-	stSatelliteIOE tIOE;
-
-	while( getline( in, line ) )	// 
-	{
-		//if( line[ 0 ] == '1' )
-		string temp = line.substr(0, 2);
-		if (strcmp(temp.c_str(), "1 ") == 0)
-		{
-			if( !ReadTLELine1( line, tIOE ) ) return false;
-			getline( in, line );
-			if( tIOE.nSatelliteID == nNORADID )
-			{
-				if( !ReadTLELine2( line, tIOE ) ) return false;
-				if( !SetOrbitalElements( tIOE ) ) return false;
-				return true;
-			}
-		}
-	}
-
-	return false;
+    std::vector<stSatelliteIOE> selected;
+    return ReadAllTLE(selected, szFileName, 1, &nNORADID)
+        && !selected.empty() && SetOrbitalElements(selected.front());
 }
 
 /******************************************************************************************
@@ -1395,140 +1374,102 @@ bool cTLE2PosVel::FromInertialToEFEC( double dfJD, double *pdfPos, double *pdfVe
 
 ************************************************************************************/
 
-bool cTLE2PosVel::ReadTLELine1( string line, stSatelliteIOE &stIOE )
+namespace {
+
+template<class T>
+bool readField(std::string_view text, T& value)
 {
-//	if( !CheckSum( line ) ) return false;
+    while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+    if (text.starts_with('+')) text.remove_prefix(1);
+    if (text.empty()) return false;
 
-	string sub;
-
-	// norad number of the object
-	sub = line.substr( 1, 6 );
-	stIOE.nSatelliteID = atoi( sub.c_str() );
-
-	// ref date/time
-	sub = line.substr( 18, 2 );
-	int nYear = atoi( sub.c_str() );
-	if( nYear < 90 ) nYear += 2000;
-	else nYear += 1900;
-
-	sub = line.substr( 20, 12 );
-	double dfDay = atof( sub.c_str() );
-
-	double dfRefJD;
-	g_DateTimeZ.DateTime2JD( nYear, 1, 0, 0, 0, 0.0, dfRefJD );
-
-	dfRefJD += dfDay;
-
-	stIOE.SetRefJD( dfRefJD );
-//	stIOE.nIntJD = (int) dfRefJD;
-//	stIOE.nFractionJD = (int)( ( dfRefJD - stIOE.nIntJD ) * 1.0e9 );
-
-	// n dot -- first time derivative of the mean motion or
-	// ballistic coefficient (depending on ephemeris type)
-	sub = line.substr( 33, 10 );
-	stIOE.pfElement7to18[ 0 ] = (float) atof( sub.c_str() );
-
-	// n dot dot - second time derivative of the mean motion
-	sub = line.substr( 44, 6 );
-	double dfTemp = atoi( sub.c_str() ) * 1.0e-5;
-	sub = line.substr( 50, 2 );
-	int nTemp = atoi( sub.c_str() );
-		
-	stIOE.pfElement7to18[ 1 ] = (float) ( dfTemp * pow( 10.0, (double) nTemp ) );
-
-	// BSTAR drag term if GP4 general perturbation theory is used
-	sub = line.substr( 53, 6 );
-	dfTemp = atoi( sub.c_str() ) * 1.0e-5;
-	sub = line.substr( 59, 2 );
-	nTemp = atoi( sub.c_str() );
-		
-	stIOE.pfElement7to18[ 2 ] = (float) (dfTemp * pow( 10.0, (double) nTemp ) );
-
-	// Ephemeris type
-	sub = line.substr( 62, 1 );
-	
-	return true;
+    const auto end = text.data() + text.size();
+    const auto [ptr, error] = [&] {
+        if constexpr (std::is_integral_v<T>) {
+            return std::from_chars(text.data(), end, value);
+        } else {
+            return std::from_chars(text.data(), end, value, std::chars_format::fixed);
+        }
+    }();
+    return error == std::errc{} && ptr == end && std::isfinite(value);
 }
 
-
-/***********************************************************************************
-
-  Read Line 2 of TLE element
-
-************************************************************************************/
-
-bool cTLE2PosVel::ReadTLELine2( string line, stSatelliteIOE &stIOE )
+// TLE 的二阶导数和 BSTAR 字段使用隐含小数点，例如 " 10270-3"。
+bool readExponent(std::string_view text, float& value)
 {
-//	if( !CheckSum( line ) ) return false;
-
-	string sub;
-
-	// Inlcination 
-	sub = line.substr( 8, 8 );
-	stIOE.pnElement1to6[ 2 ] = (int)( atof( sub.c_str() ) * 1.0e5 );
-
-	// RA of ascending node
-	sub = line.substr( 17, 8 );
-	stIOE.pnElement1to6[ 3 ] = (int)( atof( sub.c_str() ) * 1.0e5 );
-
-	// Eccentricity 
-	sub = line.substr( 26, 7 );
-	stIOE.pnElement1to6[ 1 ] = atoi( sub.c_str() );
-
-	// Perigee argument
-	sub = line.substr( 34, 8 );
-	stIOE.pnElement1to6[ 4 ] = (int)( atof( sub.c_str() ) * 1.0e5 );
-
-	// Mean anomaly
-	sub = line.substr( 43, 8 );
-	stIOE.pnElement1to6[ 5 ] = (int)( atof( sub.c_str() ) * 1.0e5 );
-
-	// Mean motion orbits per day
-	sub = line.substr( 52, 11 );
-	stIOE.pnElement1to6[ 0 ] = (int)( atof( sub.c_str() ) * 1.0e8 );
-
-	// orbital period in days
-	stIOE.pfElement7to18[ 11 ] = (float) (	1.0 / ( stIOE.pnElement1to6[ 0 ] * 1.0e-8 ) );
-
-	stIOE.cElementType = 'T';
-	
-	return true;
+    int mantissa, exponent;
+    if ((text[0] != ' ' && text[0] != '+' && text[0] != '-') ||
+        (text[6] != '+' && text[6] != '-') ||
+        !readField(text.substr(0, 6), mantissa) || !readField(text.substr(6, 2), exponent)) {
+        return false;
+    }
+    value = static_cast<float>(mantissa * 1e-5 * std::pow(10., exponent));
+    return true;
 }
 
+} // namespace
 
-/******************************************************************************
-
-  Check Sum verification of the given line 
-
-******************************************************************************/
-
-bool cTLE2PosVel::CheckSum( string line )
+bool cTLE2PosVel::ReadTLELine1(string line, stSatelliteIOE& record)
 {
-	char str[ 100 ];
+    if (!line.starts_with("1 ") || !CheckSum(line)) return false;
+    const std::string_view row(line);
+    int year;
+    double day;
+    if (!readField(row.substr(2, 5), record.nSatelliteID) || record.nSatelliteID <= 0 ||
+        !readField(row.substr(18, 2), year) || year < 0 ||
+        !readField(row.substr(20, 12), day) ||
+        !readField(row.substr(33, 10), record.pfElement7to18[0]) ||
+        !readExponent(row.substr(44, 8), record.pfElement7to18[1]) ||
+        !readExponent(row.substr(53, 8), record.pfElement7to18[2])) {
+        return false;
+    }
 
-	strcpy( str, line.c_str() );
+    year += year < 57 ? 2000 : 1900;
+    if (day < 1 || day >= (std::chrono::year{year}.is_leap() ? 367 : 366)) return false;
+    double januaryFirst;
+    if (!g_DateTimeZ.DateTime2JD(year, 1, 1, 0, 0, 0., januaryFirst)) return false;
+    record.SetRefJD(januaryFirst + (day - 1.));
+    return true;
+}
 
-	int CheckSum = 0;
+bool cTLE2PosVel::ReadTLELine2(string line, stSatelliteIOE& record)
+{
+    if (!line.starts_with("2 ") || !CheckSum(line)) return false;
+    const std::string_view row(line);
+    int satelliteID, eccentricity;
+    double inclination, node, perigee, anomaly, motion;
+    if (!readField(row.substr(2, 5), satelliteID) || satelliteID != record.nSatelliteID ||
+        !readField(row.substr(8, 8), inclination) || inclination < 0 || inclination > 180 ||
+        !readField(row.substr(17, 8), node) || node < 0 || node >= 360 ||
+        !readField(row.substr(26, 7), eccentricity) || eccentricity < 0 ||
+        !readField(row.substr(34, 8), perigee) || perigee < 0 || perigee >= 360 ||
+        !readField(row.substr(43, 8), anomaly) || anomaly < 0 || anomaly >= 360 ||
+        !readField(row.substr(52, 11), motion) || motion < 1e-8 ||
+        motion * 1e8 > std::numeric_limits<int>::max()) {
+        return false;
+    }
 
-	for( int nn = 0; nn < 68; nn++ )
-	{
-		int ascii = __toascii( str[ nn ] );
+    auto& elements = record.pnElement1to6;
+    elements[0] = static_cast<int>(std::lround(motion * 1e8));
+    elements[1] = eccentricity;
+    elements[2] = static_cast<int>(std::lround(inclination * 1e5));
+    elements[3] = static_cast<int>(std::lround(node * 1e5));
+    elements[4] = static_cast<int>(std::lround(perigee * 1e5));
+    elements[5] = static_cast<int>(std::lround(anomaly * 1e5));
+    record.pfElement7to18[11] = static_cast<float>(1.0 / motion);
+    record.cElementType = 'T';
+    return true;
+}
 
-		if( ascii >= 48 && ascii <= 57 ) ascii = ascii - 48;
-		else if( ascii == 32 || ascii == 46 || ascii == 43 || ascii == 45 ) ascii = 0;
-		
-		CheckSum += ascii;
-	}
-
-	CheckSum = CheckSum - CheckSum / 10 * 10;
-
-	int nGivenCheckSum = __toascii( str[ 68 ] );
-
-	nGivenCheckSum = nGivenCheckSum - 48;
-
-	if( CheckSum != nGivenCheckSum ) return false;
-
-	return true;
+bool cTLE2PosVel::CheckSum(string line)
+{
+    if (line.size() != 69) return false;
+    int sum = 0;
+    for (size_t i = 0; i < 68; ++i) {
+        if (line[i] >= '0' && line[i] <= '9') sum += line[i] - '0';
+        else if (line[i] == '-') ++sum;
+    }
+    return line[68] == '0' + sum % 10;
 }
 
 /******************************************************************************
@@ -1566,212 +1507,61 @@ void cTLE2PosVel::GetTLE( double *pdfTLE )
 
 *******************************************************************************************/
 
-bool cTLE2PosVel::ReadAllTLE( std::vector<stSatelliteIOE> &TLEData, const char *szFileName, 
-							  bool bPerigeeTest, double perigeeLimit, double apogeeLimit )
+bool cTLE2PosVel::ReadAllTLE(std::vector<stSatelliteIOE>& data, const char* filename,
+                             bool filterAltitude, double perigeeLimit, double apogeeLimit)
 {
-	try
-	{
-		// check whether the given file exists
-		//TLEData.clear( );
-		//TLEData.reserve( 100 );
+    if (!filename) return false;
+    std::ifstream in(filename);
+    if (!in) return false;
 
-		WIN32_FIND_DATA FindFileData;
+    auto nextLine = [&](std::string& line) {
+        while (std::getline(in, line)) {
+            const auto last = line.find_last_not_of(" \r\t");
+            if (last == std::string::npos) continue;
+            line.resize(last + 1);
+            if (line[0] != '#') return true;
+        }
+        return false;
+    };
 
-		HANDLE hFile = FindFirstFile( szFileName, &FindFileData );
-
-		if( hFile == INVALID_HANDLE_VALUE ) 
-		{
-			return false;
-		}
-
-		FindClose( hFile );
-
-		string line;
-		ifstream in( szFileName );
-		
-		stSatelliteIOE tIOE;
-
-		while( getline( in, line ) )	// 
-		{
-			try
-			{
-				if( line[0] == '#' )
-				{
-					do
-					{
-						getline( in, line );	
-					}	while( line[0] == '#' );
-				}
-
-				//if( line[0] != '1' )
-				string temp = line.substr(0, 2);
-				if (strcmp(temp.c_str(), "1 ") != 0)
-				{
-					tIOE.Line1 = line.c_str( );  // added RO
-					// Line 1
-					getline( in, line );
-				}
-				else
-				{
-					tIOE.Line1.clear( );
-				}
-								
-				if( line[0] == '1' && line[1] == ' ')
-				{
-					tIOE.Line2 = line.c_str( );  // added RO
-					if( !ReadTLELine1( line, tIOE ) ) 
-					{
-						// error reading the data
-						return false;					
-					}
-				}
-				else
-				{
-					//eosLOG( "error reading TLE file ");
-					// end of file
-					return true;
-				}
-			
-				// Line 2
-				getline( in, line );
-				
-				if( line[0] == '2' && line[1] == ' ')
-				{
-					tIOE.Line3 = line.c_str( );  // added RO
-					if( !ReadTLELine2( line, tIOE ) ) 
-					{
-						// error reading the data
-						//eosLOG( "error reading tle file 2");
-						return false;
-					}
-				}
-
-				if( bPerigeeTest )
-				{
-                    double sm = tIOE.GetSemiMajor();
-					double ecc = tIOE.GetEccentricity();
-
-					if( sm * ( 1.0 - ecc ) > perigeeLimit && 
-						sm * ( 1.0 + ecc ) < apogeeLimit    ) TLEData.push_back( tIOE );
-				}
-				else TLEData.push_back( tIOE );
-			}
-			catch( ... )
-			{
-			}
-		}
-
-		return true;
-	}
-	catch( ... )
-	{
-		throw"ReadAllTLE() error ...";
-		return false;
-	}
-
+    // Only append complete catalogues. A broken later row must not reuse an earlier orbit.
+    std::vector<stSatelliteIOE> parsed;
+    std::string line;
+    while (nextLine(line)) {
+        stSatelliteIOE record;
+        if (!line.starts_with("1 ")) {
+            if (line.starts_with("2 ")) return false;
+            record.Line1 = line;
+            if (!nextLine(line)) return false;
+        }
+        record.Line2 = line;
+        if (!ReadTLELine1(record.Line2, record) ||
+            !nextLine(record.Line3) || !ReadTLELine2(record.Line3, record)) {
+            return false;
+        }
+        if (!filterAltitude || (record.GetPerigeeHeight() > perigeeLimit &&
+            record.GetSemiMajor() * (1.0 + record.GetEccentricity()) < apogeeLimit)) {
+            parsed.push_back(record);
+        }
+    }
+    if (!in.eof() || in.bad()) return false;
+    if (data.empty()) data.swap(parsed);
+    else data.insert(data.end(), parsed.begin(), parsed.end());
+    return true;
 }
 
-bool cTLE2PosVel::ReadAllTLE( std::vector<stSatelliteIOE> &TLEData, const char *szFileName, int numberID, int*noradID )
+bool cTLE2PosVel::ReadAllTLE(std::vector<stSatelliteIOE>& data, const char* filename,
+                             int numberID, int* noradID)
 {
-	try
-	{
-		// check whether the given file exists
-		//TLEData.clear( );
-		//TLEData.reserve( 100 );
+    if (!noradID || numberID <= 0) return false;
+    std::vector<stSatelliteIOE> parsed;
+    if (!ReadAllTLE(parsed, filename)) return false;
 
-		WIN32_FIND_DATA FindFileData;
-
-		HANDLE hFile = FindFirstFile( szFileName, &FindFileData );
-
-		if( hFile == INVALID_HANDLE_VALUE ) 
-		{
-			return false;
-		}
-
-		FindClose( hFile );
-
-		string line;
-		ifstream in( szFileName );
-		
-		stSatelliteIOE tIOE;
-
-		while( getline( in, line ) )	// 
-		{
-			try
-			{
-				if( line[0] == '#' )
-				{
-					do
-					{
-						getline( in, line );	
-					}	while( line[0] == '#' );
-				}
-
-				//if( line[0] != '1' )
-				string temp = line.substr(0, 2);
-				if (strcmp(temp.c_str(), "1 ") != 0)
-				{
-					tIOE.Line1 = line.c_str( );  // added RO
-					// Line 1
-					getline( in, line );
-				}
-				else
-				{
-					tIOE.Line1.clear( );
-				}
-								
-				if( line[0] == '1' && line[1] == ' ')
-				{
-					tIOE.Line2 = line.c_str( );  // added RO
-					if( !ReadTLELine1( line, tIOE ) ) 
-					{
-						// error reading the data
-						return false;					
-					}
-				}
-				else
-				{
-					//eosLOG( "error reading TLE file ");
-					// end of file
-					return true;
-				}
-			
-				// Line 2
-				getline( in, line );
-				
-				if( line[0] == '2' && line[1] == ' ')
-				{
-					tIOE.Line3 = line.c_str( );  // added RO
-					if( !ReadTLELine2( line, tIOE ) ) 
-					{
-						// error reading the data
-						//eosLOG( "error reading tle file 2");
-						return false;
-					}
-				}
-
-				for( int k = 0; k < numberID; k++ )
-				{
-					int id = tIOE.nSatelliteID;
-					if( id == noradID[ id ] )
-					{
-						TLEData.push_back( tIOE );
-						break;
-					}
-				}				
-			}
-			catch( ... )
-			{
-			}
-		}
-
-		return true;
-	}
-	catch( ... )
-	{
-		throw"ReadAllTLE() error ...";
-		return false;
-	}
+    const auto end = noradID + numberID;
+    for (const auto& record : parsed) {
+        if (std::find(noradID, end, record.nSatelliteID) != end) data.push_back(record);
+    }
+    return true;
 }
 
 /*

@@ -112,7 +112,7 @@ SphericalPosition CoordinateConverter::toSpherical(
       + deltaCartesian[1] * deltaCartesian[1]
       + deltaCartesian[2] * deltaCartesian[2]);
 
-    const double elevation = std::asin(height / distance);
+    const double elevation = std::atan2(height, std::hypot(north, east));
 
     double azimuth = std::atan2(east, north);
     if (azimuth < 0.0) {
@@ -178,49 +178,39 @@ std::array<std::array<double, 3>, 3> CoordinateConverter::computeECEFUnitVectors
 }
 
 void CoordinateConverter::convertXYZ2BLH(
-    double x, double y, double z,
-    double& b, double& l, double& h,
+    double first, double second, double third,
+    double& out1, double& out2, double& out3,
     bool toGeodetic) const noexcept
 {
+    const auto normalFactor = [this](double latitude) {
+        const double s = std::sin(latitude);
+        return std::sqrt(1.0 - eccentricity_ * s * s);
+    };
+
     if (!toGeodetic) {
-        const double sb = std::sin(b);
-        const double cb = std::cos(b);
-        const double an = semiMajor_ / std::sqrt(1.0 - eccentricity_ * sb * sb);
-
-        x = (an + h) * cb * std::cos(l);
-        y = (an + h) * cb * std::sin(l);
-        z = (an * (1.0 - eccentricity_) + h) * sb;
+        const double latitude = first, longitude = second, height = third;
+        const double n = semiMajor_ / normalFactor(latitude);
+        const double radial = (n + height) * std::cos(latitude);
+        out1 = radial * std::cos(longitude);
+        out2 = radial * std::sin(longitude);
+        out3 = (n * (1.0 - eccentricity_) + height) * std::sin(latitude);
         return;
     }
 
-    l = std::atan2(y, x);
-    if (l < 0.0) {
-        l += 2.0 * std::numbers::pi;
-    }
-
-    if (z == 0.0) {
-        b = 0.0;
-        h = std::sqrt(x * x + y * y) - semiMajor_;
-        return;
-    }
-
-    const double horizontalDist = std::sqrt(x * x + y * y);
-    if (horizontalDist == 0.0) {
-        b = (z < 0.0) ? -std::numbers::pi / 2.0 : std::numbers::pi / 2.0;
-        h = std::abs(z) - semiMajor_ / std::sqrt(1.0 - eccentricity_);
-        return;
-    }
-
-    double zxy = z / horizontalDist;
-    double b0 = std::atan(zxy);
-    double an = 0.0;
-
+    const double x = first, y = second, z = third;
+    const double radial = std::hypot(x, y);
+    double latitude = std::atan2(z, radial * (1.0 - eccentricity_));
     for (int i = 0; i < 10; ++i) {
-        an = semiMajor_ / std::sqrt(1.0 - eccentricity_ * std::sin(b0) * std::sin(b0));
-        b0 = b = std::atan(zxy * (1.0 + eccentricity_ * an * std::sin(b0) / z));
+        const double n = semiMajor_ / normalFactor(latitude);
+        latitude = std::atan2(z + eccentricity_ * n * std::sin(latitude), radial);
     }
 
-    h = horizontalDist / std::cos(b) - an;
+    // 沿椭球法线投影，在极点也无需除以 cos(latitude)。
+    const double height = radial * std::cos(latitude) + z * std::sin(latitude)
+                        - semiMajor_ * normalFactor(latitude);
+    out1 = latitude;
+    out2 = std::atan2(y, x);
+    out3 = std::abs(height) < 1e-8 ? 0.0 : height;
 }
 
 std::array<double, 9> CoordinateConverter::computeRotationMatrix(
@@ -299,56 +289,33 @@ void CoordinateConverter::rotateAroundZAxis(
 
 double AngleConverter::dmsToRadians(double dms) noexcept
 {
-    int sign = 1;
-    if (dms < 0) {
-        sign = -1;
-        dms *= sign;
-    }
-
-    const int degree = static_cast<int>(dms);
-    const double temp1 = dms - degree;
-    const int minute = static_cast<int>(temp1 * 100.0);
-    const double seconds = (dms - degree - minute / 100.0) * 10000.0;
-
-    return sign * (degree + minute / 60.0 + seconds / 3600.0) * (std::numbers::pi / 180.0);
+    // DD.MMSSssss 按万分之一秒拆分，避免 45.30 被截成 45 度 29 分。
+    const double packed = std::round(std::abs(dms) * 1e8);
+    const double degrees = std::floor(packed / 1e8);
+    const double minutes = std::floor(std::fmod(packed, 1e8) / 1e6);
+    const double seconds = std::fmod(packed, 1e6) / 1e4;
+    const double decimal = degrees + minutes / 60.0 + seconds / 3600.0;
+    return std::copysign(decimal * std::numbers::pi / 180.0, dms);
 }
 
 double AngleConverter::radiansToDMS(double radians) noexcept
 {
-    int sign = 1;
-    if (radians < 0) {
-        sign = -1;
-        radians *= sign;
-    }
-
-    radians *= (180.0 / std::numbers::pi);
-
-    const int degree = static_cast<int>(radians);
-    const double temp1 = (radians - degree) * 60.0;
-    const int minute = static_cast<int>(temp1);
-    const double seconds = (temp1 - minute) * 60.0;
-
-    return sign * (degree + minute / 100.0 + seconds / 10000.0);
+    const double ticks = std::round(std::abs(radians) * 180.0 / std::numbers::pi * 3600.0 * 1e4);
+    const double degrees = std::floor(ticks / 36000000.0);
+    const double minutes = std::floor(std::fmod(ticks, 36000000.0) / 600000.0);
+    const double seconds = std::fmod(ticks, 600000.0) / 1e4;
+    return std::copysign(degrees + minutes / 100.0 + seconds / 10000.0, radians);
 }
 
 void AngleConverter::decomposeAngle(
     double degrees,
     int& deg, int& min, int& sec, int& fracSec) noexcept
 {
-    int sign = 1;
-    if (degrees < 0) {
-        sign = -1;
-        degrees *= sign;
-    }
-
-    deg = static_cast<int>(degrees);
-    double temp = degrees - deg;
-    min = static_cast<int>(temp * 100.0);
-    temp = degrees - deg - min / 100.0;
-    sec = static_cast<int>(temp * 10000.0);
-    fracSec = static_cast<int>((temp * 10000.0 - sec) * 10000.0);
-
-    deg *= sign;
+    const double packed = std::round(std::abs(degrees) * 1e8);
+    deg = static_cast<int>(std::copysign(std::floor(packed / 1e8), degrees));
+    min = static_cast<int>(std::fmod(packed, 1e8) / 1e6);
+    sec = static_cast<int>(std::fmod(packed, 1e6) / 1e4);
+    fracSec = static_cast<int>(std::fmod(packed, 1e4));
 }
 
 // ============================================================================

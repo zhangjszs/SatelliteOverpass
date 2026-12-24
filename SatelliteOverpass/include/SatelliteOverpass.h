@@ -11,9 +11,8 @@
  * 
  * using namespace SatelliteOverpass;
  * 
- * // 创建预报器
- * Core::SatellitePassPredictor predictor(site, config);
- * auto results = predictor.runPrediction();
+ * CoordinateSystem::CoordinateConverter converter;
+ * auto site = converter.toCartesian({0.0, 0.0, 0.0});
  * @endcode
  *
  * @author kerwin_zhang

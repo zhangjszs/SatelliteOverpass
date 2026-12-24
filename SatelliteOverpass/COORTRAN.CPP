@@ -6,7 +6,7 @@
 ******************************************************************************/
 
 #include "Constant.h"
-#include "CoorTran.h"
+#include "COORTRAN.H"
 #include "MATRIX_LEGACY.H"
 
 cCoorTrans::cCoorTrans()

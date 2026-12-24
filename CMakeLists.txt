@@ -37,6 +37,7 @@ if(MSVC)
     )
     # Enable C++20 standard conformance for MSVC
     target_compile_options(SatelliteOverpassLib PRIVATE /permissive- /utf-8)
+    add_compile_options(/utf-8)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -51,10 +52,11 @@ target_link_libraries(SatelliteOverpassModern PRIVATE SatelliteOverpassLib)
 # ---------------------------------------------------------------------------
 # Legacy Predictor Executable
 # ---------------------------------------------------------------------------
-add_executable(SatelliteOverpassLegacy
-    SatelliteOverpass/SatelliteOverpass.cpp
-)
-target_link_libraries(SatelliteOverpassLegacy PRIVATE SatelliteOverpassLib)
+# The original UTF-16 console entry point uses the Windows API.
+if(WIN32)
+    add_executable(SatelliteOverpassLegacy SatelliteOverpass/SatelliteOverpass.cpp)
+    target_link_libraries(SatelliteOverpassLegacy PRIVATE SatelliteOverpassLib)
+endif()
 
 # ---------------------------------------------------------------------------
 # Testing (Google Test Integration)
@@ -77,6 +79,7 @@ if(BUILD_TESTING)
         SatelliteOverpass/tests/test_main.cpp
         SatelliteOverpass/tests/test_constants.cpp
         SatelliteOverpass/tests/test_coordinates.cpp
+        SatelliteOverpass/tests/test_tle.cpp
         SatelliteOverpass/tests/test_exceptions.cpp
     )
 
@@ -93,6 +96,11 @@ if(BUILD_TESTING)
 
     include(GoogleTest)
     gtest_discover_tests(SatelliteOverpassTests)
+
+    add_test(NAME PredictionCLI COMMAND ${CMAKE_COMMAND}
+        "-DPROGRAM=$<TARGET_FILE:SatelliteOverpassModern>"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/data/25262_TLE.txt"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/SatelliteOverpass/tests/test_cli.cmake")
 
     add_executable(TestTheme
         SatelliteOverpass/tests/test_theme.cpp
