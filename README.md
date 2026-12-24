@@ -102,6 +102,17 @@ int main()
 ctest --test-dir build -C Release -R 'CoordinateTest|TLETest|PredictionCLI' --output-on-failure
 ```
 
+### 数值交叉验证
+
+Linux CI 还用 Python 的 sgp4 和 PROJ 独立计算参考结果。该步骤对 C++ 程序的构建和运行没有额外依赖。在已激活的 Python 3.12 虚拟环境中，可从仓库根目录复现。
+
+```bash
+python -m pip install --only-binary=:all: sgp4==2.27 pyproj==3.8.0
+python SatelliteOverpass/tests/compare_orbits.py build/bin/SatelliteOverpassModern
+```
+
+测试将样例和 5 套合成轨道分别放在 8 组测站与采样条件下运行，覆盖极点、西经、闰日、跨年及深空传播分支。逐行比较导出的儒略日和 UTC 时间（容差 1 毫秒）、仰角和方位角（容差 0.0001°），并检查终端显示的每段首末采样时刻。对照沿用项目的椭球参数，并取 UT1 约等于 UTC。这些容差只用于程序间比较，实际观测误差还受轨道数据和模型影响。
+
 ## 🏗️ 核心模块
 
 ### 1. Core 模块（核心）
